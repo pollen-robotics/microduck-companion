@@ -124,4 +124,5 @@ if the app was started from that shell.
 - `src/config.rs` loads and saves the config file.
 
 The icons come from the website's stickers (`duck-head-mark` and `duck-head-mark-open`). Both are
-placed on one canvas with the heads aligned, so opening the mouth moves nothing else.
+placed on one canvas the height of the open one. The closed duck is centred on it, so it lines up
+with the other menu bar icons, and the head lifts slightly as the jaw drops.
