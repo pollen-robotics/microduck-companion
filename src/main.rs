@@ -8,6 +8,7 @@
 
 mod config;
 mod duck;
+mod lane;
 mod platform;
 
 use chrono::{DateTime, Local};
@@ -28,7 +29,8 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 const ICON_PNG: &[u8] = include_bytes!("../assets/duck-head.png");
 const ICON_OPEN_PNG: &[u8] = include_bytes!("../assets/duck-head-open.png");
 const POLL_CHOICES: [u64; 5] = [0, 2, 5, 15, 30];
-const LOG_UNITS: [&str; 7] = ["robotd", "mediad", "btd", "padd", "configd", "updaterd", "NetworkManager"];
+// The units `duckctl logs` accepts: the robot serves a fixed list, and refuses anything else.
+const LOG_UNITS: [&str; 9] = ["robotd", "btd", "configd", "updaterd", "padd", "mediad", "tofd", "bluetooth", "NetworkManager"];
 const INSTALL_DOCS: &str = "https://github.com/pollen-robotics/microduck/blob/main/docs/robot/duckctl.md#getting-it";
 
 enum UserEvent {
@@ -45,6 +47,7 @@ enum Ask {
     Robot,
     Rename,
     Command,
+    Address,
     Confirmed(Action),
 }
 
@@ -55,6 +58,8 @@ enum Action {
     Choose(String),
     EnterRobot,
     SetPin,
+    AddSetupCode,
+    SetAddress,
     Poll(u64),
     ToggleBattery,
     Quack,
@@ -172,6 +177,8 @@ struct App {
     pending_rename: Option<String>,
     low_battery_told: bool,
     unhealthy_told: bool,
+    /// The robot's address when the last call went over its wifi lane; `None` for Bluetooth.
+    over_wifi: Option<std::net::IpAddr>,
 }
 
 fn fmt_uptime(s: u64) -> String {
@@ -184,7 +191,8 @@ fn fmt_uptime(s: u64) -> String {
 
 impl App {
     fn target(&self) -> Option<Target> {
-        Some(Target { duckctl: self.duckctl.clone()?, robot: self.cfg.robot.clone(), pin: self.cfg.pin.clone() })
+        let ip = self.cfg.robot.as_ref().and_then(|r| self.cfg.addresses.get(r).copied());
+        Some(Target { duckctl: self.duckctl.clone()?, robot: self.cfg.robot.clone(), pin: self.cfg.pin.clone(), ip })
     }
 
     fn send(&mut self, job: Job) {
@@ -273,11 +281,21 @@ impl App {
             let _ = menu.append(&info(&text));
         }
         if let Some(e) = &self.health_err {
-            let _ = menu.append(&info(&format!("Unreachable: {}", truncate(e, 60))));
+            if duck::answered_instead(e).is_some() {
+                let _ = menu.append(&info(&format!("{} is not in range", self.robot_label())));
+                if !self.found.is_empty() {
+                    let _ = menu.append(&info("Pick the robot you use under Robot below"));
+                }
+            } else {
+                let _ = menu.append(&info(&format!("Unreachable: {}", truncate(e, 90))));
+            }
         }
         let status = match (&self.busy, &self.health_at) {
             (Some(b), _) => format!("⋯ {b}"),
-            (None, Some(t)) => format!("Read at {}", t.format("%H:%M")),
+            (None, Some(t)) => match self.over_wifi {
+                Some(ip) => format!("Read at {} over Wi-Fi ({ip})", t.format("%H:%M")),
+                None => format!("Read at {} over Bluetooth", t.format("%H:%M")),
+            },
             (None, None) => String::new(),
         };
         if !status.is_empty() {
@@ -302,7 +320,7 @@ impl App {
             let _ = skills.append(&item(id(Action::Skill(s.clone())), s, true));
         }
         let _ = menu.append(&skills);
-        let _ = menu.append(&item(id(Action::Console), "Open console in browser", have));
+        let _ = menu.append(&item(id(Action::Console), "Open console in browser (Terminal)", have));
         let _ = menu.append(&item(id(Action::Ssh), "SSH in Terminal", have));
         let _ = menu.append(&item(id(Action::Terminal), "Terminal with this robot", have));
         let _ = menu.append(&item(id(Action::RunCommand), "Run duckctl command…", have));
@@ -338,6 +356,15 @@ impl App {
         }
         let _ = robot.append(&item(id(Action::Scan), "Scan for robots", true));
         let _ = robot.append(&item(id(Action::EnterRobot), "Enter a name…", true));
+        // A robot in secure mode refuses the PIN and wants its setup code, which duckctl keeps
+        // itself (~/.config/duckctl/setup-codes) and finds by the robot's name.
+        let _ = robot.append(&item(id(Action::AddSetupCode), "Add setup code… (secure mode)", true));
+        let address = self.cfg.robot.as_ref().and_then(|r| self.cfg.addresses.get(r));
+        let address_label = match address {
+            Some(a) => format!("Wi-Fi address… ({a})"),
+            None => "Wi-Fi address… (not known yet)".to_string(),
+        };
+        let _ = robot.append(&item(id(Action::SetAddress), &address_label, true));
         let pin_label = if self.cfg.pin.is_some() { "Change PIN…" } else { "Set PIN… (default 000000)" };
         let _ = robot.append(&item(id(Action::SetPin), pin_label, true));
         let _ = menu.append(&robot);
@@ -409,7 +436,16 @@ impl App {
     }
 
     fn run(&mut self, label: &str, args: &[&str]) {
-        self.send(Job::Run { label: label.into(), args: args.iter().map(|s| s.to_string()).collect() });
+        self.send(Job::Run { label: label.into(), args: args.iter().map(|s| s.to_string()).collect(), rpc: None });
+    }
+
+    /// The same, with the JSON-RPC call it amounts to, so it can go over wifi.
+    fn run_rpc(&mut self, label: &str, args: &[&str], method: &str, params: Value) {
+        self.send(Job::Run {
+            label: label.into(),
+            args: args.iter().map(|s| s.to_string()).collect(),
+            rpc: Some((method.into(), params)),
+        });
     }
 
     fn robot_changed(&mut self) {
@@ -463,10 +499,23 @@ impl App {
                 self.cfg.show_battery_in_bar = !self.cfg.show_battery_in_bar;
                 self.cfg.save();
             }
-            Action::Quack => self.run("quack", &["quack"]),
-            Action::Init => self.run("stand up", &["call", "robot.init"]),
-            Action::Skill(s) => self.run(&format!("do {s}"), &["do", &s]),
-            Action::Console => self.run("open console", &["open"]),
+            Action::Quack => self.run_rpc("quack", &["quack"], "robot.sound", serde_json::json!({"tag": "chirp"})),
+            Action::Init => self.run_rpc("stand up", &["call", "robot.init"], "robot.init", serde_json::json!({})),
+            Action::Skill(s) => self.run_rpc(&format!("do {s}"), &["do", &s], "robot.do", serde_json::json!({"skill": s})),
+            // `open` runs a local bridge to the robot's gateway until Ctrl-C, so it gets a Terminal of
+            // its own rather than the queue, which it would hold for as long as the page is open.
+            Action::Console => platform::terminal(&self.duck_line("open")),
+            Action::AddSetupCode => platform::terminal(&self.duck_line("setup-code add")),
+            Action::SetAddress => {
+                let robot = self.robot_label();
+                let known = self.cfg.robot.as_ref().and_then(|r| self.cfg.addresses.get(r)).map(|a| a.to_string());
+                self.ask(
+                    Ask::Address,
+                    format!("{robot}'s IP address on this network, for the Wi-Fi connection (duckctl wifi status shows it). Empty to forget it."),
+                    known.unwrap_or_default(),
+                    false,
+                )
+            }
             Action::Ssh => platform::terminal(&self.duck_line("ssh")),
             Action::Terminal => {
                 let mut script = String::new();
@@ -534,6 +583,28 @@ impl App {
                 self.pending_rename = Some(answer.clone());
                 self.run("rename", &["name", &answer]);
             }
+            Ask::Address => {
+                let Some(robot) = self.cfg.robot.clone() else {
+                    platform::notify("Microduck", "Choose a robot first.");
+                    return;
+                };
+                if answer.is_empty() {
+                    self.cfg.addresses.remove(&robot);
+                } else {
+                    match answer.parse() {
+                        Ok(ip) => {
+                            self.cfg.addresses.insert(robot, ip);
+                        }
+                        Err(_) => {
+                            platform::notify("Microduck", "That is not an IP address.");
+                            return;
+                        }
+                    }
+                }
+                self.cfg.save();
+                self.send(Job::Health);
+                self.send(Job::Details);
+            }
             Ask::Command => {
                 if !answer.is_empty() {
                     // Typed by the user, for their shell: passed through as written.
@@ -558,7 +629,10 @@ impl App {
                 self.tell_about(&h);
                 self.health = Some(h);
             }
-            Reply::Health(Err(e)) => self.health_err = Some(e),
+            Reply::Health(Err(e)) => {
+                self.offer_instead(&e);
+                self.health_err = Some(e);
+            }
             Reply::Details { info, version, wifi, skills, error } => {
                 self.info = info.or(self.info.take());
                 self.version = version.or(self.version.take());
@@ -567,6 +641,7 @@ impl App {
                     self.skills = s;
                 }
                 if let Some(e) = error {
+                    self.offer_instead(&e);
                     self.last_result = Some(format!("Some details failed: {e}"));
                 }
             }
@@ -599,12 +674,33 @@ impl App {
                     }
                 }
             }
+            Reply::Path(p) => {
+                self.over_wifi = p;
+                // Remembered, so the next start goes straight to wifi.
+                if let (Some(ip), Some(robot)) = (p, self.cfg.robot.clone()) {
+                    if self.cfg.addresses.get(&robot) != Some(&ip) {
+                        self.cfg.addresses.insert(robot, ip);
+                        self.cfg.save();
+                    }
+                }
+            }
             Reply::Logs { unit, result } => match result {
                 Ok(path) => platform::open(&path.to_string_lossy()),
                 Err(e) => platform::notify(&format!("Microduck — {unit} logs"), &e),
             },
         }
         self.rebuild();
+    }
+
+    /// The chosen robot was not in range: list the robots that answered under Robot, so the
+    /// right one is a click away. Their addresses are unknown until a scan.
+    fn offer_instead(&mut self, error: &str) {
+        let Some(names) = duck::answered_instead(error) else { return };
+        for name in names {
+            if !self.found.iter().any(|f| f.name == name) {
+                self.found.push(Found { name, address: None });
+            }
+        }
     }
 
     /// Notifications, once per episode rather than once per reading.
@@ -719,6 +815,7 @@ fn main() {
         pending_rename: None,
         low_battery_told: false,
         unhealthy_told: false,
+        over_wifi: None,
         cfg,
     };
 

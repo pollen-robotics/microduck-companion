@@ -52,8 +52,15 @@ not open the mouth on Linux, because the tray there does not report it.
 ### First run
 
 The app scans for robots. If exactly one is in range, the app picks it. Otherwise, choose one under
-**Robot → Scan for robots**. If your robot has its own pairing PIN (`robotctl system pin` on the
-robot shows it), set it under **Robot → Set PIN…**.
+**Robot → Scan for robots**.
+
+A robot in secure mode refuses the PIN and only talks to a computer that holds its setup code. Add
+it once under **Robot → Add setup code…**: a Terminal opens `duckctl setup-code add`, which scans the
+QR on the robot's label with the camera or takes the pasted `md1:…` code. duckctl keeps the code
+itself, in `~/.config/duckctl/setup-codes`, and finds it by the robot's name.
+
+A robot that is not in secure mode uses a pairing PIN instead. If it has its own (`robotctl system
+pin` on the robot shows it), set it under **Robot → Set PIN…**.
 
 ## What it shows
 
@@ -69,15 +76,45 @@ robot shows it), set it under **Robot → Set PIN…**.
 - Quack
 - Stand up (`robot.init`)
 - Run a skill. The robot must be driving: press Start on the pad first.
-- Open the web console in a browser
+- Open the web console in a browser. `duckctl open` runs a small bridge to the robot until you
+  press Ctrl-C, so it runs in a Terminal window: close that window to stop it. It needs the
+  setup code.
 - SSH in a Terminal
 - Open a Terminal with `DUCK_ROBOT` and `DUCK_PIN` already exported
 - **Run duckctl command…**: type any `duckctl` command and it runs in a Terminal
-- Read a daemon's logs
+- Read a daemon's logs (`robotd`, `btd`, `configd`, `updaterd`, `padd`, `mediad`, `tofd`,
+  `bluetooth`, `NetworkManager`)
 - Check for and install updates
 - Rename, reboot motors, or reboot the robot
 
 Anything that restarts the robot or turns its torque off asks you to confirm first.
+
+## Wi-Fi first
+
+A robot in secure mode also answers on its Wi-Fi, the way the phone app reaches it: the app
+connects to the robot's port 9444, proves the setup code, and sends the same calls it would send over
+Bluetooth. A reading then takes a fraction of a second instead of about 5 s, and the robot's
+Bluetooth is left alone. Readings, Quack, Stand up, skills and logs go over Wi-Fi when they can.
+Anything else (rename, reboots, updates, the console, SSH) still uses `duckctl`. The menu says which
+way the last reading went.
+
+The app needs three things for Wi-Fi:
+
+- The setup code, under **Robot → Add setup code…**.
+- The robot's address. The app reads it from the robot's Bluetooth advertisement, or from a
+  reading, and remembers it. You can also type it under **Robot → Wi-Fi address…**
+  (`duckctl wifi status` shows it).
+- Local Network permission. macOS asks the first time. If you missed it, turn **Microduck** on under
+  System Settings → Privacy & Security → Local Network, then quit Microduck from its menu and open
+  it again: a running app keeps the refusal until it restarts.
+
+When Wi-Fi does not work (another network, a robot without a setup code), the app uses Bluetooth
+and tries Wi-Fi again a minute later. The robot's Bluetooth does not cope well with connections
+opened back to back, so the app waits at least 5 s between two `duckctl` runs.
+
+A rebuilt app is signed again, and macOS then asks again for Bluetooth and Local Network. To keep
+them across builds, sign with a real identity: `CODESIGN_IDENTITY="Apple Development: …"
+./scripts/bundle-macos.sh`.
 
 ## Light on the robot
 
@@ -118,7 +155,10 @@ if the app was started from that shell.
 ## How it is built
 
 - `src/main.rs` builds the tray icon and its menu.
-- `src/duck.rs` runs `duckctl` from a single worker thread and parses its JSON replies.
+- `src/duck.rs` runs every call from a single worker thread: over the Wi-Fi lane when it can,
+  with `duckctl` over Bluetooth otherwise. Every call is written to
+  `~/Library/Logs/Microduck/duckctl.log`.
+- `src/lane.rs` is the Wi-Fi lane: the setup code's handshake (`duck-auth`), then JSON-RPC lines.
 - `src/platform.rs` handles dialogs, notifications and Terminal windows: `osascript` on macOS,
   `zenity`, `notify-send` and `$TERMINAL` on Linux.
 - `src/config.rs` loads and saves the config file.

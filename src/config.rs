@@ -22,6 +22,9 @@ pub struct Config {
     pub low_battery_percent: f64,
     /// Path to duckctl, when it is not somewhere the usual places cover.
     pub duckctl: Option<PathBuf>,
+    /// Each robot's last address on the network, for the wifi lane. Learned, not set: a wrong one
+    /// costs one failed connect, then the robot is reached over Bluetooth and the address renewed.
+    pub addresses: std::collections::BTreeMap<String, std::net::IpAddr>,
 }
 
 impl Default for Config {
@@ -33,6 +36,7 @@ impl Default for Config {
             show_battery_in_bar: true,
             low_battery_percent: 20.0,
             duckctl: None,
+            addresses: Default::default(),
         }
     }
 }

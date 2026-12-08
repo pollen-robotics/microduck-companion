@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds "Microduck.app" in target/: a menu-bar-only app (no Dock icon) that declares Bluetooth
-# use, so macOS asks once and duckctl, which it runs, inherits the grant.
+# use, so macOS asks once and duckctl, which it runs, inherits the grant, and Local Network use,
+# without which macOS refuses its connections to the robot's wifi address.
 set -eu
 cd "$(dirname "$0")/.."
 cargo build --release
@@ -34,8 +35,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSUIElement</key><true/>
   <key>NSBluetoothAlwaysUsageDescription</key><string>Microduck talks to your robot over Bluetooth through duckctl.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Microduck talks to your robot over your Wi-Fi when it can: much faster than Bluetooth.</string>
 </dict>
 </plist>
 PLIST
-codesign --force --deep -s - "$app"
+# macOS keys the Bluetooth and Local Network permissions to the signature. An ad-hoc one changes
+# with every build, so each rebuild asks for both again; a real identity keeps them:
+# CODESIGN_IDENTITY="Apple Development: …" ./scripts/bundle-macos.sh
+codesign --force --deep -s "${CODESIGN_IDENTITY:--}" "$app"
 echo "built $app — drag it to /Applications, or: open $app"

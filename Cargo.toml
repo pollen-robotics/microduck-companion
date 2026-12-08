@@ -6,8 +6,10 @@ edition = "2024"
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 dirs = "7.0.0"
+duck-auth = { git = "https://github.com/pollen-robotics/microduck", rev = "0c555757", version = "0.24.0" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tao = "0.37.2"
+tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "time", "macros"] }
 tray-icon = "0.26.1"
