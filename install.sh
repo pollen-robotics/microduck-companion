@@ -3,12 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/pollen-robotics/microduck-companion/main/install.sh | sh
 #
-# While the repository is private, GitHub serves neither this script nor the release to a bare
-# curl. Then, with the GitHub CLI logged in (`gh auth login`):
-#
-#   gh api repos/pollen-robotics/microduck-companion/contents/install.sh -H 'Accept: application/vnd.github.raw' | sh
-#
-# It downloads with `gh` whenever curl is refused.
+# If GitHub refuses the download (rate limits, a network that blocks it), it tries the GitHub CLI.
 #
 # macOS: Microduck.app into /Applications (~/Applications if that is not writable), then opens it.
 # Linux: the app and its duckctl into ~/.local/share/microduck-companion, with `duck-companion` on
@@ -33,7 +28,7 @@ fetch() {
     return
   fi
   command -v gh >/dev/null 2>&1 ||
-    die "could not download $1. The repository is private: install the GitHub CLI, run \`gh auth login\`, and try again."
+    die "could not download $1 from the latest release of $repo."
   gh release download --repo "$repo" --pattern "$1" --dir "$tmp" ||
     die "could not download $1 with gh. Is \`gh auth login\` done, with access to $repo?"
 }

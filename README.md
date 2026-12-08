@@ -11,16 +11,6 @@ its mouth.
 One command, on macOS or Linux, installs the latest release and starts it. No Rust, no build and no
 duckctl are needed: each package carries its own duckctl.
 
-The repository is private, so GitHub serves neither the script nor the release to a bare `curl`.
-Install with the [GitHub CLI](https://cli.github.com/) (`brew install gh` or `sudo apt install gh`),
-logged in once with `gh auth login` as someone with access to the repository:
-
-```sh
-gh api repos/pollen-robotics/microduck-companion/contents/install.sh -H 'Accept: application/vnd.github.raw' | sh
-```
-
-If the repository is ever made public, plain `curl` works too:
-
 ```sh
 curl -fsSL https://raw.githubusercontent.com/pollen-robotics/microduck-companion/main/install.sh | sh
 ```
