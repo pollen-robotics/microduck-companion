@@ -1,0 +1,90 @@
+# Builds the companion for macOS (one universal app) and Linux (x86_64 and aarch64), each with its
+# pinned duckctl inside. A `v*` tag publishes them as a GitHub release, which install.sh installs
+# from. Run by hand (Actions → Release → Run workflow), it only builds and keeps the packages as
+# artifacts of the run.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-15
+    env:
+      # Optional. A self-signed code-signing identity, as a base64 .p12 and its password, made
+      # once with scripts/create-signing-identity.sh's recipe. Signed with the same identity, each
+      # release keeps the Bluetooth and Local Network permissions of the one before; signed ad
+      # hoc, every update asks for them again.
+      SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+      SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Signing identity
+        if: ${{ env.SIGNING_P12 != '' }}
+        run: |
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          pass=$(openssl rand -hex 16)
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          printf '%s' "$SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$keychain" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "CODESIGN_IDENTITY=Microduck Local Signing" >> "$GITHUB_ENV"
+      - run: scripts/bundle-macos.sh --universal
+      - name: Check the app
+        run: |
+          codesign --verify --deep --strict target/Microduck.app
+          lipo -archs target/Microduck.app/Contents/MacOS/duck-companion
+          lipo -archs target/Microduck.app/Contents/MacOS/duckctl
+          target/Microduck.app/Contents/MacOS/duckctl --version
+      - run: ditto -c -k --keepParent target/Microduck.app target/Microduck-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: target/Microduck-macos.zip
+
+  linux:
+    strategy:
+      matrix:
+        # 22.04's glibc, so the binaries run on anything from Ubuntu 22.04 and Debian 12 on.
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
+      - name: Rust
+        run: |
+          command -v rustup >/dev/null || curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: scripts/package-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.runner }}
+          path: target/microduck-linux-*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* install.sh --title "$GITHUB_REF_NAME" --generate-notes

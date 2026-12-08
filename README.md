@@ -8,58 +8,84 @@ its mouth.
 
 ## Install
 
-You need **Rust**: `curl https://sh.rustup.rs -sSf | sh`.
-
-### macOS
+One command, on macOS or Linux, installs the latest release and starts it. It needs no Rust and no
+duckctl: each package carries its own.
 
 ```sh
-git clone git@github.com:pollen-robotics/microduck-companion.git
-cd microduck-companion
-./scripts/create-signing-identity.sh   # once per Mac, see below
-./scripts/bundle-macos.sh
+curl -fsSL https://raw.githubusercontent.com/pollen-robotics/microduck-companion/main/install.sh | sh
+```
+
+While the repository is private, GitHub refuses that to a bare `curl`. Use the GitHub CLI instead,
+logged in with `gh auth login`:
+
+```sh
+gh api repos/pollen-robotics/microduck-companion/contents/install.sh -H 'Accept: application/vnd.github.raw' | sh
+```
+
+Run the same command again to update.
+
+- **macOS**: it puts `Microduck.app` in /Applications (or ~/Applications) and opens it. The app runs on
+  Apple Silicon and Intel. The first time it talks to the robot, macOS asks for Bluetooth and for
+  Local Network: allow both. To start it at login, add **Microduck** under System Settings →
+  General → Login Items.
+- **Linux** (x86_64 and arm64, Ubuntu 22.04 / Debian 12 or newer): it puts the app in
+  `~/.local/share/microduck-companion` and links `duck-companion` into `~/.local/bin`. Start it with
+  `duck-companion &`. It needs a few libraries; the script names any that are missing, along with the
+  `apt install` line for them. On GNOME, tray icons need the
+  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). To open
+  Terminal windows, the app tries `$TERMINAL` first, then the usual terminal emulators. Hovering does
+  not open the mouth on Linux, because the tray there does not report it.
+
+### Which duckctl
+
+Each package carries the duckctl that `uvx duckctl` runs, taken from its PyPI wheel at the version
+pinned in `scripts/fetch-duckctl.sh` (`DUCKCTL_VERSION`), and checked against the wheel's hash. A
+duckctl you installed yourself is not used, and none is needed. To follow a newer robot release,
+raise `DUCKCTL_VERSION` and make a release.
+
+### Making a release
+
+Raise `version` in `Cargo.toml`, commit, then tag and push:
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The `Release` workflow then builds the macOS app and the two Linux packages, and publishes them with
+`install.sh` as a GitHub release; `install.sh` takes the latest one. Started by hand from the Actions
+tab, the workflow only builds, and keeps the packages as the run's artifacts.
+
+macOS ties the Bluetooth and Local Network permissions to the app's signature. Without a signing
+identity, the release is signed ad hoc, and each update asks for both again. To keep them across
+updates, put a self-signed identity in the repository's secrets: `MACOS_SIGNING_P12` (the .p12,
+base64) and `MACOS_SIGNING_PASSWORD`.
+
+### Building it yourself
+
+You need Rust (`curl https://sh.rustup.rs -sSf | sh`).
+
+macOS:
+
+```sh
+./scripts/create-signing-identity.sh   # once per Mac
+./scripts/bundle-macos.sh              # target/Microduck.app, for this Mac; --universal for both
 cp -r target/Microduck.app /Applications/
 open /Applications/Microduck.app
 ```
 
-The app brings its own duckctl. `bundle-macos.sh` takes the build that `uvx duckctl` runs, from its
-PyPI wheel, at the version pinned at the top of the script (`DUCKCTL_VERSION`). It checks the
-wheel's hash and puts the binary in `Microduck.app/Contents/MacOS/`. A duckctl you installed
-yourself is not used, and none is needed. To follow a newer robot release, raise `DUCKCTL_VERSION`
-and build again.
+`create-signing-identity.sh` makes "Microduck Local Signing", a self-signed certificate in your login
+keychain. `bundle-macos.sh` signs with it, so a rebuilt app keeps its permissions. Without it, every
+rebuild asks for them again, and until you answer, Bluetooth calls hang and Wi-Fi is refused.
+`CODESIGN_IDENTITY` picks another identity.
 
-The first time it talks to the robot, macOS asks for Bluetooth and for Local Network. Say yes to
-both.
-
-macOS ties those two permissions to the app's signature. `create-signing-identity.sh` makes
-"Microduck Local Signing", a self-signed certificate in your login keychain, and `bundle-macos.sh`
-signs with it, so a rebuilt app keeps its permissions. Without the certificate, the app is signed
-ad hoc and every rebuild asks again; until you answer, Bluetooth calls hang and Wi-Fi is refused.
-`CODESIGN_IDENTITY` picks another identity, such as an Apple Development certificate.
-
-To start it at login, add **Microduck** under System Settings → General → Login Items.
-
-To update it, run `git pull`, then `./scripts/bundle-macos.sh` again. Quit the running copy from its
-menu, copy the new app over the old one, and open it.
-
-### Linux
+Linux:
 
 ```sh
 # Debian/Ubuntu build dependencies. Other distros have the same packages under similar names.
 sudo apt install libgtk-3-dev libayatana-appindicator3-dev libxdo-dev zenity libnotify-bin
-
-git clone git@github.com:pollen-robotics/microduck-companion.git
-cd microduck-companion
-cargo install --path .
-duck-companion &
+./scripts/package-linux.sh             # target/microduck-linux-<arch>.tar.gz
+MICRODUCK_FROM=target sh install.sh    # installs that package
 ```
-
-On Linux the app does not bundle duckctl yet: install it yourself, with `uv tool install duckctl`
-or [another way](https://github.com/pollen-robotics/microduck/blob/main/docs/robot/duckctl.md#getting-it).
-
-On GNOME, tray icons need the
-[AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). To open
-Terminal windows, the app tries `$TERMINAL` first, then the usual terminal emulators. Hovering does
-not open the mouth on Linux, because the tray there does not report it.
 
 ### First run
 

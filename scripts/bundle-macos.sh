@@ -5,43 +5,33 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# The duckctl the app ships with: the build `uvx duckctl` runs, taken from its PyPI wheel. Pinned,
-# so an app build always contains the same one; raise it to follow a robot release.
-DUCKCTL_VERSION=0.24.0
+# `--universal` builds for Apple Silicon and Intel in one app, as the release does; without it, for
+# this Mac only.
+universal=false
+[ "${1:-}" = "--universal" ] && universal=true
 
-cargo build --release
 app=target/Microduck.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/duck-companion "$app/Contents/MacOS/"
 
-# duckctl beside the app's binary, where the app looks first. Downloaded once per version and
-# checked against the hash PyPI publishes for it.
-case "$(uname -m)" in
-  arm64) platform=macosx_11_0_arm64 ;;
-  x86_64) platform=macosx_10_12_x86_64 ;;
-  *) echo "no duckctl wheel for $(uname -m)" >&2; exit 1 ;;
-esac
-cache=target/duckctl-$DUCKCTL_VERSION-$platform
-if [ ! -x "$cache/duckctl" ]; then
-  rm -rf "$cache" && mkdir -p "$cache"
-  meta=$(curl -fsSL "https://pypi.org/pypi/duckctl/$DUCKCTL_VERSION/json")
-  read -r url sha <<EOF2
-$(printf '%s' "$meta" | python3 -I -c "
-import json, sys
-for f in json.load(sys.stdin)['urls']:
-    if f['filename'].endswith('-$platform.whl'):
-        print(f['url'], f['digests']['sha256'])
-")
-EOF2
-  [ -n "$url" ] || { echo "duckctl $DUCKCTL_VERSION has no $platform wheel on PyPI" >&2; exit 1; }
-  curl -fsSL "$url" -o "$cache/duckctl.whl"
-  echo "$sha  $cache/duckctl.whl" | shasum -a 256 -c - >/dev/null
-  unzip -p "$cache/duckctl.whl" "duckctl-$DUCKCTL_VERSION.data/scripts/duckctl" > "$cache/duckctl"
-  chmod +x "$cache/duckctl"
-  rm "$cache/duckctl.whl"
+# The app's binary, and beside it the duckctl it ships with (pinned in scripts/fetch-duckctl.sh),
+# which is where the app looks first.
+if $universal; then
+  for t in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release --target "$t"; done
+  lipo -create -output "$app/Contents/MacOS/duck-companion" \
+    target/aarch64-apple-darwin/release/duck-companion target/x86_64-apple-darwin/release/duck-companion
+  lipo -create -output "$app/Contents/MacOS/duckctl" \
+    "$(scripts/fetch-duckctl.sh macosx_11_0_arm64)" "$(scripts/fetch-duckctl.sh macosx_10_12_x86_64)"
+else
+  cargo build --release
+  cp target/release/duck-companion "$app/Contents/MacOS/"
+  case "$(uname -m)" in
+    arm64) platform=macosx_11_0_arm64 ;;
+    x86_64) platform=macosx_10_12_x86_64 ;;
+    *) echo "no duckctl for $(uname -m)" >&2; exit 1 ;;
+  esac
+  cp "$(scripts/fetch-duckctl.sh "$platform")" "$app/Contents/MacOS/duckctl"
 fi
-cp "$cache/duckctl" "$app/Contents/MacOS/duckctl"
 
 # The app icon, from the sticker.
 iconset=target/duck.iconset
