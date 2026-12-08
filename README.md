@@ -8,33 +8,72 @@ its mouth.
 
 ## Install
 
-One command, on macOS or Linux, installs the latest release and starts it. It needs no Rust and no
-duckctl: each package carries its own.
+One command, on macOS or Linux, installs the latest release and starts it. No Rust, no build and no
+duckctl are needed: each package carries its own duckctl.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/pollen-robotics/microduck-companion/main/install.sh | sh
-```
-
-While the repository is private, GitHub refuses that to a bare `curl`. Use the GitHub CLI instead,
-logged in with `gh auth login`:
+The repository is private, so GitHub serves neither the script nor the release to a bare `curl`.
+Install with the [GitHub CLI](https://cli.github.com/) (`brew install gh` or `sudo apt install gh`),
+logged in once with `gh auth login` as someone with access to the repository:
 
 ```sh
 gh api repos/pollen-robotics/microduck-companion/contents/install.sh -H 'Accept: application/vnd.github.raw' | sh
 ```
 
-Run the same command again to update.
+If the repository is ever made public, plain `curl` works too:
 
-- **macOS**: it puts `Microduck.app` in /Applications (or ~/Applications) and opens it. The app runs on
-  Apple Silicon and Intel. The first time it talks to the robot, macOS asks for Bluetooth and for
-  Local Network: allow both. To start it at login, add **Microduck** under System Settings →
-  General → Login Items.
-- **Linux** (x86_64 and arm64, Ubuntu 22.04 / Debian 12 or newer): it puts the app in
-  `~/.local/share/microduck-companion` and links `duck-companion` into `~/.local/bin`. Start it with
-  `duck-companion &`. It needs a few libraries; the script names any that are missing, along with the
-  `apt install` line for them. On GNOME, tray icons need the
-  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). To open
-  Terminal windows, the app tries `$TERMINAL` first, then the usual terminal emulators. Hovering does
-  not open the mouth on Linux, because the tray there does not report it.
+```sh
+curl -fsSL https://raw.githubusercontent.com/pollen-robotics/microduck-companion/main/install.sh | sh
+```
+
+To update, run the same command again. It replaces the installed copy, stopping it first.
+
+### On macOS
+
+The script puts `Microduck.app` in /Applications (or ~/Applications if /Applications is not
+writable), then opens it: look for the duck in the menu bar. One app runs on Apple Silicon and Intel
+Macs, on macOS 11 or newer.
+
+The first time it talks to the robot, macOS asks for **Bluetooth** and **Local Network**. Allow both.
+If you said no, or missed a prompt, turn **Microduck** on under System Settings → Privacy & Security
+→ Bluetooth and → Local Network, then quit it from its menu and open it again.
+
+Releases are signed ad hoc for now, so macOS asks for those two again after each update.
+
+To start it at login, add **Microduck** under System Settings → General → Login Items.
+
+### On Linux
+
+x86_64 and arm64, on Ubuntu 22.04, Debian 12, or newer. The script puts the app and its duckctl in
+`~/.local/share/microduck-companion`, and links `duck-companion` into `~/.local/bin`. On Debian or
+Ubuntu, the tray needs these packages, and the script lists any that are missing:
+
+```sh
+sudo apt install libgtk-3-0 libayatana-appindicator3-1 libxdo3 zenity libnotify-bin
+```
+
+Then start it:
+
+```sh
+duck-companion &
+```
+
+On GNOME, tray icons need the
+[AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). To open
+Terminal windows, the app tries `$TERMINAL` first, then the usual terminal emulators. Hovering does
+not open the mouth on Linux, because the tray there does not report it.
+
+### First run
+
+The app scans for robots. If exactly one is in range, the app picks it. Otherwise, choose one under
+**Robot → Scan for robots**.
+
+A robot in secure mode refuses the PIN and only talks to a computer that holds its setup code. Add
+it once under **Robot → Add setup code…**: a Terminal opens `duckctl setup-code add`, which scans the
+QR on the robot's label with the camera or takes the pasted `md1:…` code. duckctl keeps the code
+itself, in `~/.config/duckctl/setup-codes`, and finds it by the robot's name.
+
+A robot that is not in secure mode uses a pairing PIN instead. If it has its own (`robotctl system
+pin` on the robot shows it), set it under **Robot → Set PIN…**.
 
 ### Which duckctl
 
@@ -45,7 +84,8 @@ raise `DUCKCTL_VERSION` and make a release.
 
 ### Making a release
 
-Raise `version` in `Cargo.toml`, commit, then tag and push:
+The install command takes the latest release, so it works once a first one exists. Raise `version`
+in `Cargo.toml`, commit, then tag and push:
 
 ```sh
 git tag v0.2.0 && git push origin v0.2.0
@@ -86,19 +126,6 @@ sudo apt install libgtk-3-dev libayatana-appindicator3-dev libxdo-dev zenity lib
 ./scripts/package-linux.sh             # target/microduck-linux-<arch>.tar.gz
 MICRODUCK_FROM=target sh install.sh    # installs that package
 ```
-
-### First run
-
-The app scans for robots. If exactly one is in range, the app picks it. Otherwise, choose one under
-**Robot → Scan for robots**.
-
-A robot in secure mode refuses the PIN and only talks to a computer that holds its setup code. Add
-it once under **Robot → Add setup code…**: a Terminal opens `duckctl setup-code add`, which scans the
-QR on the robot's label with the camera or takes the pasted `md1:…` code. duckctl keeps the code
-itself, in `~/.config/duckctl/setup-codes`, and finds it by the robot's name.
-
-A robot that is not in secure mode uses a pairing PIN instead. If it has its own (`robotctl system
-pin` on the robot shows it), set it under **Robot → Set PIN…**.
 
 ## What it shows
 
