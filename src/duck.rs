@@ -59,11 +59,19 @@ pub enum Reply {
     Path(Option<IpAddr>),
 }
 
-/// Where duckctl usually lives. A GUI app's PATH is launchd's, which has none of these.
+/// The directory of the app's own binary: on macOS, the bundle's `Contents/MacOS`, which holds the
+/// duckctl the app ships with.
+fn own_dir() -> Option<PathBuf> {
+    std::env::current_exe().ok()?.canonicalize().ok()?.parent().map(Path::to_path_buf)
+}
+
+/// Where duckctl is looked for: beside the app first, then where it usually lives. A GUI app's
+/// PATH is launchd's, which has none of those.
 fn search_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = own_dir().into_iter().collect();
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
     if let Some(home) = dirs::home_dir() {
         dirs.push(home.join(".cargo/bin"));
         dirs.push(home.join(".local/bin"));
@@ -134,7 +142,7 @@ fn run(t: &Target, args: &[String], limit: Duration) -> Result<Output, String> {
     };
     let stdout = so.join().unwrap_or_default();
     let stderr = se.join().unwrap_or_default();
-    log_call(&[base_args(t), args.to_vec()].concat(), start.elapsed(), status.map(|s| s.to_string()), &stdout, &stderr);
+    log_call(&[vec![t.duckctl.to_string_lossy().into_owned()], base_args(t), args.to_vec()].concat(), start.elapsed(), status.map(|s| s.to_string()), &stdout, &stderr);
     match status {
         None => Err(format!("duckctl gave no answer in {}s", limit.as_secs())),
         Some(s) => Ok(Output { ok: s.success(), stdout, stderr }),
@@ -166,7 +174,7 @@ pub(crate) fn log_call(args: &[String], took: Duration, status: Option<String>, 
         f,
         "--- {} {} ({:.1}s, {})\n{}{}",
         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
-        if args.first().is_some_and(|a| a.starts_with("[wifi")) { args.join(" ") } else { format!("duckctl {}", args.join(" ")) },
+        args.join(" "),
         took.as_secs_f64(),
         status.unwrap_or_else(|| "killed after the time limit".into()),
         if stdout.trim().is_empty() { String::new() } else { format!("stdout: {}\n", cut(stdout.trim(), 1500)) },

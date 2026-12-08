@@ -8,24 +8,33 @@ its mouth.
 
 ## Install
 
-You need two things first:
-
-- **duckctl** — `uv tool install duckctl`, or `brew install pierre-rouanet/tools/duckctl`, or
-  [any other way](https://github.com/pollen-robotics/microduck/blob/main/docs/robot/duckctl.md#getting-it).
-  Check it works with `duckctl scan`.
-- **Rust** — `curl https://sh.rustup.rs -sSf | sh`
+You need **Rust**: `curl https://sh.rustup.rs -sSf | sh`.
 
 ### macOS
 
 ```sh
 git clone git@github.com:pollen-robotics/microduck-companion.git
 cd microduck-companion
+./scripts/create-signing-identity.sh   # once per Mac, see below
 ./scripts/bundle-macos.sh
 cp -r target/Microduck.app /Applications/
 open /Applications/Microduck.app
 ```
 
-The first time it talks to the robot, macOS asks for Bluetooth permission. Say yes.
+The app brings its own duckctl. `bundle-macos.sh` takes the build that `uvx duckctl` runs, from its
+PyPI wheel, at the version pinned at the top of the script (`DUCKCTL_VERSION`). It checks the
+wheel's hash and puts the binary in `Microduck.app/Contents/MacOS/`. A duckctl you installed
+yourself is not used, and none is needed. To follow a newer robot release, raise `DUCKCTL_VERSION`
+and build again.
+
+The first time it talks to the robot, macOS asks for Bluetooth and for Local Network. Say yes to
+both.
+
+macOS ties those two permissions to the app's signature. `create-signing-identity.sh` makes
+"Microduck Local Signing", a self-signed certificate in your login keychain, and `bundle-macos.sh`
+signs with it, so a rebuilt app keeps its permissions. Without the certificate, the app is signed
+ad hoc and every rebuild asks again; until you answer, Bluetooth calls hang and Wi-Fi is refused.
+`CODESIGN_IDENTITY` picks another identity, such as an Apple Development certificate.
 
 To start it at login, add **Microduck** under System Settings → General → Login Items.
 
@@ -43,6 +52,9 @@ cd microduck-companion
 cargo install --path .
 duck-companion &
 ```
+
+On Linux the app does not bundle duckctl yet: install it yourself, with `uv tool install duckctl`
+or [another way](https://github.com/pollen-robotics/microduck/blob/main/docs/robot/duckctl.md#getting-it).
 
 On GNOME, tray icons need the
 [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). To open
@@ -112,10 +124,6 @@ When Wi-Fi does not work (another network, a robot without a setup code), the ap
 and tries Wi-Fi again a minute later. The robot's Bluetooth does not cope well with connections
 opened back to back, so the app waits at least 5 s between two `duckctl` runs.
 
-A rebuilt app is signed again, and macOS then asks again for Bluetooth and Local Network. To keep
-them across builds, sign with a real identity: `CODESIGN_IDENTITY="Apple Development: …"
-./scripts/bundle-macos.sh`.
-
 ## Light on the robot
 
 Each `duckctl` command is one Bluetooth connection: a scan, a connection, the PIN, the call, and a
@@ -147,8 +155,9 @@ The file is mode 0600 because it holds the PIN.
 }
 ```
 
-The app looks for `duckctl` on `PATH`, in `~/.cargo/bin` and `~/.local/bin`, and in Homebrew's
-directories. If yours is somewhere else, set `"duckctl"` to its full path. A GUI app does not read
+`"duckctl"` set to a full path overrides the duckctl the app ships with. Otherwise the app uses the
+one beside its own binary. Only when there is none there (on Linux) does it look on `PATH`, in
+`~/.cargo/bin` and `~/.local/bin`, and in Homebrew's directories. A GUI app does not read
 your shell profile, so `DUCK_ROBOT` and `DUCK_PIN` set there are used only on the first run, and only
 if the app was started from that shell.
 
